@@ -14,6 +14,7 @@ namespace WebFu\SimpleRepository\Tests;
 
 use PHPUnit\Framework\TestCase;
 use WebFu\SimpleRepository\Column;
+use WebFu\SimpleRepository\Exception\CastingException;
 use WebFu\SimpleRepository\Model;
 use WebFu\SimpleRepository\Tests\Enums\TestStatusBackedIntEnum;
 use WebFu\SimpleRepository\Tests\Enums\TestStatusBackedStringEnum;
@@ -344,6 +345,108 @@ class ModelTest extends TestCase
         $this->assertEquals([
             'created_at' => '2026-06-04'
         ], $event->jsonSerialize());
+    }
+
+    public function testJsonTypeCastingWithAnnotations(): void
+    {
+        $settingsClass = new class extends Model {
+            /**
+             * @column(name="settings", type="json")
+             */
+            protected array $settings;
+
+            public function getSettings(): array
+            {
+                return $this->settings;
+            }
+        };
+
+        $fromDatabase = new $settingsClass([
+            'settings' => '{"theme":"dark","notifications":{"email":true}}',
+        ]);
+        $this->assertSame([
+            'theme' => 'dark',
+            'notifications' => ['email' => true],
+        ], $fromDatabase->getSettings());
+
+        $fromUser = new $settingsClass([
+            'settings' => ['theme' => 'light', 'notifications' => ['email' => false]],
+        ]);
+        $this->assertSame([
+            'theme' => 'light',
+            'notifications' => ['email' => false],
+        ], $fromUser->getSettings());
+    }
+
+    public function testJsonTypeCastingWithAttributes(): void
+    {
+        if (PHP_VERSION_ID < 80000) {
+            $this->markTestSkipped('Attributes are supported since PHP 8.0');
+        }
+
+        $settingsClass = new class extends Model {
+            #[Column(name: 'settings', type: Column::JSON)]
+            protected array $settings;
+
+            public function getSettings(): array
+            {
+                return $this->settings;
+            }
+        };
+
+        $fromDatabase = new $settingsClass([
+            'settings' => '["one","two"]',
+        ]);
+        $this->assertSame(['one', 'two'], $fromDatabase->getSettings());
+
+        $fromUser = new $settingsClass([
+            'settings' => ['one', 'two'],
+        ]);
+        $this->assertSame(['one', 'two'], $fromUser->getSettings());
+    }
+
+    public function testJsonTypeCastingRejectsJsonScalarStrings(): void
+    {
+        $settingsClass = new class extends Model {
+            /**
+             * @column(name="settings", type="json")
+             */
+            protected array $settings;
+        };
+
+        $this->expectException(CastingException::class);
+        $this->expectExceptionMessage('Decoded JSON value must be an array.');
+        new $settingsClass(['settings' => '"not-an-array"']);
+    }
+
+    public function testJsonTypeCastingRejectsInvalidInputTypes(): void
+    {
+        if (PHP_VERSION_ID < 80000) {
+            $this->markTestSkipped('Attributes are supported since PHP 8.0');
+        }
+
+        $settingsClass = new class extends Model {
+            #[Column(name: 'settings', type: Column::JSON)]
+            protected array $settings;
+        };
+
+        $this->expectException(CastingException::class);
+        $this->expectExceptionMessage('JSON value must be a string or an array.');
+        new $settingsClass(['settings' => 123]);
+    }
+
+    public function testJsonTypeCastingRejectsArraysThatCannotBeEncoded(): void
+    {
+        $settingsClass = new class extends Model {
+            /**
+             * @column(name="settings", type="json")
+             */
+            protected array $settings;
+        };
+
+        $this->expectException(CastingException::class);
+        $this->expectExceptionMessage('Invalid array for JSON encoding.');
+        new $settingsClass(['settings' => ['invalid' => INF]]);
     }
 
     public function testAutoTypeCastingWithAnnotations(): void

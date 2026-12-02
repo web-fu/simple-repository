@@ -341,12 +341,22 @@ abstract class Model implements \JsonSerializable
                 }
                 return (bool)$value;
             case COLUMN::JSON:
+                if (is_array($value)) {
+                    $encoded = json_encode($value);
+                    if ($encoded === false) {
+                        throw new CastingException('Invalid array for JSON encoding.');
+                    }
+                    return $value;
+                }
                 if (!is_string($value)) {
-                    throw new CastingException('JSON value must be a string.');
+                    throw new CastingException('JSON value must be a string or an array.');
                 }
                 $casted = json_decode($value, true);
                 if (json_last_error() !== JSON_ERROR_NONE) {
                     throw new CastingException('Invalid JSON string: '.json_last_error_msg());
+                }
+                if (!is_array($casted)) {
+                    throw new CastingException('Decoded JSON value must be an array.');
                 }
                 return $casted;
             case COLUMN::DATETIME:
