@@ -365,7 +365,7 @@ class ModelTest extends TestCase
             'settings' => '{"theme":"dark","notifications":{"email":true}}',
         ]);
         $this->assertSame([
-            'theme' => 'dark',
+            'theme'         => 'dark',
             'notifications' => ['email' => true],
         ], $fromDatabase->getSettings());
 
@@ -373,7 +373,7 @@ class ModelTest extends TestCase
             'settings' => ['theme' => 'light', 'notifications' => ['email' => false]],
         ]);
         $this->assertSame([
-            'theme' => 'light',
+            'theme'         => 'light',
             'notifications' => ['email' => false],
         ], $fromUser->getSettings());
     }
