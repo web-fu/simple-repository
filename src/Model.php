@@ -22,7 +22,7 @@ abstract class Model implements \JsonSerializable
     private array $metadata = [];
 
     /**
-     * @param array<string, int|float|string|\DateTime|\DateTimeImmutable|null> $data
+     * @param array<string, mixed> $data
      */
     public function __construct(array $data = [])
     {
@@ -126,7 +126,7 @@ abstract class Model implements \JsonSerializable
             // if running on PHP 8+ handle attributes
             if (defined('PHP_VERSION_ID') && PHP_VERSION_ID >= 80000) {
                 $attributes = $property->getAttributes();
-                /** @var \ReflectionAttribute[] $columnsByAttribute */
+                /** @var \ReflectionAttribute<Column>[] $columnsByAttribute */
                 $columnsByAttribute = array_filter($attributes, function($attribute) {
                     return $attribute->getName() === Column::class;
                 });
@@ -145,7 +145,7 @@ abstract class Model implements \JsonSerializable
 
     /**
      * @param string $key
-     * @param int|float|string|\DateTime|\DateTimeImmutable|null $value
+     * @param mixed $value
      */
     private function setOrIgnore(string $key, $value): void
     {
@@ -170,7 +170,7 @@ abstract class Model implements \JsonSerializable
     }
 
     /**
-     * @param int|float|string|\DateTime|\DateTimeImmutable|null $value
+     * @param mixed $value
      * @return mixed
      */
     private function castValueForProperty(Column $column, \ReflectionProperty $property, $value)
@@ -195,7 +195,7 @@ abstract class Model implements \JsonSerializable
         $propertyType = $property->getType();
         if ($propertyType instanceof \ReflectionUnionType) {
             foreach ($propertyType->getTypes() as $unionType) {
-                if ($unionType->getName() !== 'null') {
+                if ($unionType instanceof \ReflectionNamedType && $unionType->getName() !== 'null') {
                     $propertyType = $unionType;
                     break;
                 }
@@ -261,12 +261,15 @@ abstract class Model implements \JsonSerializable
      */
     private static function normalizeEnumForSerialization($value)
     {
-        $enumClass = get_class($value);
-        if (self::isBackedEnumType($enumClass)) {
+        if (PHP_VERSION_ID >= 80100 && interface_exists('BackedEnum') && $value instanceof \BackedEnum) {
             return $value->value;
         }
 
-        return $value->name;
+        if (PHP_VERSION_ID >= 80100 && interface_exists('UnitEnum') && $value instanceof \UnitEnum) {
+            return $value->name;
+        }
+
+        return $value;
     }
 
     /**
@@ -299,9 +302,10 @@ abstract class Model implements \JsonSerializable
 
     /**
      * @param mixed $value
-     * @return mixed
+     * @return object
+     * @throws CastingException
      */
-    private static function castEnumToType(string $enumClass, $value)
+    private static function castEnumToType(string $enumClass, $value): object
     {
         if ($value instanceof $enumClass) {
             return $value;
@@ -316,31 +320,39 @@ abstract class Model implements \JsonSerializable
         }
 
         try {
-            return call_user_func([$enumClass, 'from'], $value);
+            /** @var object $enumValue */
+            $enumValue = $enumClass::from($value);
+            return $enumValue;
         } catch (\Throwable $exception) {
             throw new CastingException(sprintf('Invalid backed value for enum "%s".', $enumClass), 0, $exception);
         }
     }
 
+    /**
+     * @param string|null $type
+     * @param mixed $value
+     * @return array<mixed>|bool|\DateTime|\DateTimeImmutable|float|int|string
+     * @throws CastingException
+     */
     private static function castValue(?string $type, $value)
     {
         switch ($type) {
-            case COLUMN::INTEGER:
+            case Column::INTEGER:
                 if (!is_int($value)) {
                     throw new CastingException('Integer value must be an integer.');
                 }
                 return (int)$value;
-            case COLUMN::FLOAT:
+            case Column::FLOAT:
                 if(!is_float($value) && !is_int($value)) {
                     throw new CastingException('Float value must be a float or an integer.');
                 }
                 return (float)$value;
-            case COLUMN::BOOLEAN:
+            case Column::BOOLEAN:
                 if (!is_bool($value) && !is_int($value)) {
                     throw new CastingException('Boolean value must be a boolean or an integer.');
                 }
                 return (bool)$value;
-            case COLUMN::JSON:
+            case Column::JSON:
                 if (is_array($value)) {
                     $encoded = json_encode($value);
                     if ($encoded === false) {
@@ -359,12 +371,12 @@ abstract class Model implements \JsonSerializable
                     throw new CastingException('Decoded JSON value must be an array.');
                 }
                 return $casted;
-            case COLUMN::DATETIME:
+            case Column::DATETIME:
                 if (!is_string($value) && !($value instanceof \DateTime)) {
                     throw new CastingException('DateTime value must be a string or a DateTime instance.');
                 }
                 return $value instanceof \DateTime ? $value : new \DateTime((string) $value);
-            case COLUMN::DATETIME_IMMUTABLE:
+            case Column::DATETIME_IMMUTABLE:
                 if (!is_string($value) && !($value instanceof \DateTimeImmutable)) {
                     throw new CastingException('DateTimeImmutable value must be a string or a DateTimeImmutable instance.');
                 }

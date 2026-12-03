@@ -352,9 +352,13 @@ class ModelTest extends TestCase
         $settingsClass = new class extends Model {
             /**
              * @column(name="settings", type="json")
+             * @var array<mixed>
              */
             protected array $settings;
 
+            /**
+             * @return array<mixed>
+             */
             public function getSettings(): array
             {
                 return $this->settings;
@@ -385,9 +389,13 @@ class ModelTest extends TestCase
         }
 
         $settingsClass = new class extends Model {
+            /** @var array<mixed> */
             #[Column(name: 'settings', type: Column::JSON)]
             protected array $settings;
 
+            /**
+             * @return array<mixed>
+             */
             public function getSettings(): array
             {
                 return $this->settings;
@@ -410,6 +418,7 @@ class ModelTest extends TestCase
         $settingsClass = new class extends Model {
             /**
              * @column(name="settings", type="json")
+             * @var array<mixed>
              */
             protected array $settings;
         };
@@ -426,6 +435,7 @@ class ModelTest extends TestCase
         }
 
         $settingsClass = new class extends Model {
+            /** @var array<mixed> */
             #[Column(name: 'settings', type: Column::JSON)]
             protected array $settings;
         };
@@ -440,6 +450,7 @@ class ModelTest extends TestCase
         $settingsClass = new class extends Model {
             /**
              * @column(name="settings", type="json")
+             * @var array<mixed>
              */
             protected array $settings;
         };

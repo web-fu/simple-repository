@@ -25,7 +25,7 @@ class Column
     public const DATETIME           = 'datetime';
     public const DATETIME_IMMUTABLE = 'datetime_immutable';
 
-    private ?string $name;
+    private string $name;
     private ?string $type;
     /**
      * @var int|float|string|bool|mixed[]|null $default
@@ -36,8 +36,8 @@ class Column
     private ?string $format;
 
     /**
-     * @param null|string $name
-     * @param string $type
+     * @param string $name
+     * @param null|string $type
      * @param int|float|string|bool|mixed[]|null $default
      * @param bool $nullable
      * @param null|int $length
