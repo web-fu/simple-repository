@@ -43,5 +43,15 @@ jobs:
       - name: Install dependencies
         run: composer install --prefer-dist --no-progress --no-suggest ${{ matrix.composer-options }}
 
+      - name: Load test fixtures
+        env:
+          MYSQL_PWD: ${{ env.DB_PASS }}
+        run: |
+          mysql \
+            --host=127.0.0.1 \
+            --port=3306 \
+            --user="${DB_USER}" \
+            "${DB_NAME}" < tests/data/test.sql
+
       - name: Run the tests
         run: composer run tests
