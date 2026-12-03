@@ -1,0 +1,10 @@
+parameters:
+    excludePaths:
+        analyse:
+            - ../tests/Enums/TestStatusBackedIntEnum.php
+            - ../tests/Enums/TestStatusBackedStringEnum.php
+            - ../tests/Enums/TestStatusEnum.php
+        analyseAndScan:
+            - ../tests/Enums/TestStatusBackedIntEnum.php
+            - ../tests/Enums/TestStatusBackedStringEnum.php
+            - ../tests/Enums/TestStatusEnum.php
