@@ -79,7 +79,7 @@ class DatabaseWrapper
         try {
             $this->stmt->execute();
         } catch (\Throwable $e) {
-            throw new RepositoryException('Execute Error:'.$e->getMessage(), $e->getCode(), $e);
+            throw new RepositoryException('Execute Error:'.$e->getMessage(), (int) $e->getCode(), $e);
         }
 
         return $this;

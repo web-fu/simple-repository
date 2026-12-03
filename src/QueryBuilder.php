@@ -71,7 +71,8 @@ class QueryBuilder
 
             if (is_object($value)
                 && PHP_VERSION_ID >= 80100
-                && $value instanceof \BackedEnum) {
+                && interface_exists('BackedEnum')
+                && is_subclass_of($value, \BackedEnum::class)) {
                 $value = $value->value;
             }
 
