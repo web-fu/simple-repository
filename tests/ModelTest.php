@@ -389,7 +389,9 @@ class ModelTest extends TestCase
         }
 
         $settingsClass = new class extends Model {
-            /** @var array<mixed> */
+            /**
+             * @var array<mixed>
+             */
             #[Column(name: 'settings', type: Column::JSON)]
             protected array $settings;
 
@@ -435,7 +437,9 @@ class ModelTest extends TestCase
         }
 
         $settingsClass = new class extends Model {
-            /** @var array<mixed> */
+            /**
+             * @var array<mixed>
+             */
             #[Column(name: 'settings', type: Column::JSON)]
             protected array $settings;
         };

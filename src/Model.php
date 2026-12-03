@@ -302,8 +302,8 @@ abstract class Model implements \JsonSerializable
 
     /**
      * @param mixed $value
-     * @return object
      * @throws CastingException
+     * @return object
      */
     private static function castEnumToType(string $enumClass, $value): object
     {
@@ -321,8 +321,7 @@ abstract class Model implements \JsonSerializable
 
         try {
             /** @var object $enumValue */
-            $enumValue = $enumClass::from($value);
-            return $enumValue;
+            return $enumClass::from($value);
         } catch (\Throwable $exception) {
             throw new CastingException(sprintf('Invalid backed value for enum "%s".', $enumClass), 0, $exception);
         }
@@ -331,8 +330,8 @@ abstract class Model implements \JsonSerializable
     /**
      * @param string|null $type
      * @param mixed $value
-     * @return array<mixed>|bool|\DateTime|\DateTimeImmutable|float|int|string
      * @throws CastingException
+     * @return array<mixed>|bool|\DateTime|\DateTimeImmutable|float|int|string
      */
     private static function castValue(?string $type, $value)
     {
