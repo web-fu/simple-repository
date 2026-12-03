@@ -664,18 +664,15 @@ class ModelTest extends TestCase
         };
 
         $user = new $userClass([
-            'string_status' => 'RUNNING',
-            'int_status'   => 1,
+            'string_status' => 'running',
+            'int_status'    => 1,
         ]);
 
         $this->assertSame(TestStatusBackedStringEnum::RUNNING, $user->getStringEnum());
-        $this->assertSame([
-            'string_status' => 'RUNNING',
-        ], $user->jsonSerialize());
-
         $this->assertSame(TestStatusBackedIntEnum::ACTIVE, $user->getIntEnum());
         $this->assertSame([
-            'int_status' => 1,
+            'string_status' => 'running',
+            'int_status'    => 1,
         ], $user->jsonSerialize());
     }
 
