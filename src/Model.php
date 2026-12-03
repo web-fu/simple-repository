@@ -311,20 +311,53 @@ abstract class Model implements \JsonSerializable
             return $value;
         }
 
-        if (!self::isBackedEnumType($enumClass)) {
-            throw new CastingException(sprintf('Enum "%s" is not backed. Only backed enums are supported for scalar values.', $enumClass));
+        if (is_string($value)) {
+            $enumCaseByName = self::resolveEnumCaseByName($enumClass, $value);
+            if ($enumCaseByName !== null) {
+                return $enumCaseByName;
+            }
         }
 
-        if (!is_string($value) && !is_int($value)) {
-            throw new CastingException(sprintf('Enum "%s" expects a string or int backed value.', $enumClass));
+        if (self::isBackedEnumType($enumClass)) {
+            if (!is_string($value) && !is_int($value)) {
+                throw new CastingException(sprintf('Enum "%s" expects a string or int backed value, or a valid case name.', $enumClass));
+            }
+
+            try {
+                /** @var object $enumValue */
+                return $enumClass::from($value);
+            } catch (\Throwable $exception) {
+                throw new CastingException(sprintf('Invalid backed value for enum "%s".', $enumClass), 0, $exception);
+            }
         }
 
-        try {
-            /** @var object $value */
-            return $enumClass::from($value);
-        } catch (\Throwable $exception) {
-            throw new CastingException(sprintf('Invalid backed value for enum "%s".', $enumClass), 0, $exception);
+        if (is_int($value) && $value >= 0) {
+            /** @var list<object> $cases */
+            $cases = $enumClass::cases();
+            if (array_key_exists($value, $cases)) {
+                return $cases[$value];
+            }
         }
+
+        throw new CastingException(sprintf('Enum "%s" expects a valid case name string or a non-negative case index.', $enumClass));
+    }
+
+    /**
+     * @return object|null
+     */
+    private static function resolveEnumCaseByName(string $enumClass, string $caseName): ?object
+    {
+        $constantName = $enumClass.'::'.$caseName;
+        if (!defined($constantName)) {
+            return null;
+        }
+
+        $enumCase = constant($constantName);
+        if ($enumCase instanceof $enumClass) {
+            return $enumCase;
+        }
+
+        return null;
     }
 
     /**
