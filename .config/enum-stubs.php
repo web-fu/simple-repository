@@ -5,12 +5,12 @@ namespace WebFu\SimpleRepository\Tests\Enums;
 
 class TestStatusEnum
 {
-    public const RUNNING = 'RUNNING';
+    public const RUNNING = 'running';
 }
 
 class TestStatusBackedStringEnum
 {
-    public const RUNNING = 'RUNNING';
+    public const RUNNING = 'running';
 }
 
 class TestStatusBackedIntEnum

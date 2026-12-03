@@ -593,12 +593,12 @@ class ModelTest extends TestCase
         };
 
         $user = new $userClass([
-            'status' => 'RUNNING',
+            'status' => 'running',
         ]);
 
         $this->assertSame(TestStatusEnum::RUNNING, $user->getStatus());
         $this->assertSame([
-            'status' => 'RUNNING',
+            'status' => 'running',
         ], $user->jsonSerialize());
     }
 
@@ -621,12 +621,12 @@ class ModelTest extends TestCase
         };
 
         $userFromString = new $userClass([
-            'status' => 'RUNNING',
+            'status' => 'running',
         ]);
 
         $this->assertSame(TestStatusEnum::RUNNING, $userFromString->getStatus());
         $this->assertSame([
-            'status' => 'RUNNING',
+            'status' => 'running',
         ], $userFromString->jsonSerialize());
 
         $userFromInt = new $userClass([
@@ -635,7 +635,7 @@ class ModelTest extends TestCase
 
         $this->assertSame(TestStatusEnum::RUNNING, $userFromInt->getStatus());
         $this->assertSame([
-            'status' => 'RUNNING',
+            'status' => 'running',
         ], $userFromInt->jsonSerialize());
     }
 
@@ -695,12 +695,12 @@ class ModelTest extends TestCase
         };
 
         $user = new $userClass([
-            'status' => 'RUNNING',
+            'status' => 'running',
         ]);
 
         $this->assertSame(TestStatusBackedStringEnum::RUNNING, $user->getStatus());
         $this->assertSame([
-            'status' => 'RUNNING',
+            'status' => 'running',
         ], $user->jsonSerialize());
     }
 }
