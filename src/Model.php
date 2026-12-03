@@ -320,7 +320,7 @@ abstract class Model implements \JsonSerializable
         }
 
         try {
-            /** @var object $enumValue */
+            /** @var object $value */
             return $enumClass::from($value);
         } catch (\Throwable $exception) {
             throw new CastingException(sprintf('Invalid backed value for enum "%s".', $enumClass), 0, $exception);
