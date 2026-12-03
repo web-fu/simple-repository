@@ -664,7 +664,8 @@ class ModelTest extends TestCase
         };
 
         $user = new $userClass([
-            'status' => 'RUNNING',
+            'string_status' => 'RUNNING',
+            'int_stautus' => 1,
         ]);
 
         $this->assertSame(TestStatusBackedStringEnum::RUNNING, $user->getStringEnum());
