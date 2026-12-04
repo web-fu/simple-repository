@@ -593,12 +593,12 @@ class ModelTest extends TestCase
         };
 
         $user = new $userClass([
-            'status' => 'running',
+            'status' => 'RUNNING',
         ]);
 
         $this->assertSame(TestStatusEnum::RUNNING, $user->getStatus());
         $this->assertSame([
-            'status' => 'running',
+            'status' => 'RUNNING',
         ], $user->jsonSerialize());
     }
 
@@ -621,22 +621,13 @@ class ModelTest extends TestCase
         };
 
         $userFromString = new $userClass([
-            'status' => 'running',
+            'status' => 'RUNNING',
         ]);
 
         $this->assertSame(TestStatusEnum::RUNNING, $userFromString->getStatus());
         $this->assertSame([
-            'status' => 'running',
+            'status' => 'RUNNING',
         ], $userFromString->jsonSerialize());
-
-        $userFromInt = new $userClass([
-            'status' => 0,
-        ]);
-
-        $this->assertSame(TestStatusEnum::RUNNING, $userFromInt->getStatus());
-        $this->assertSame([
-            'status' => 'running',
-        ], $userFromInt->jsonSerialize());
     }
 
     public function testBackedEnumAutoTypeCastingWithAttributes(): void

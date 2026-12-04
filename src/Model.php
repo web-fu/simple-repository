@@ -38,7 +38,7 @@ abstract class Model implements \JsonSerializable
         $result = [];
         foreach ($this->metadata as $propertyName => $column) {
             $property = new \ReflectionProperty(get_class($this), $propertyName);
-            $property->setAccessible(true);
+            self::makeAccessible($property);
             $value = $property->getValue($this);
             if (
                 ($column->getType() === Column::DATETIME || $column->getType() === Column::DATETIME_IMMUTABLE)
@@ -55,7 +55,6 @@ abstract class Model implements \JsonSerializable
                 $value = self::normalizeEnumForSerialization($value);
             }
             $result[$column->getName()] = $value;
-            $property->setAccessible(false);
         }
         return $result;
     }
@@ -132,12 +131,8 @@ abstract class Model implements \JsonSerializable
                 });
 
                 foreach ($columnsByAttribute as $attr) {
-                    // if Column is an attribute class, newInstance() should return a Column object
-                    $instance = $attr->newInstance();
-                    if ($instance instanceof Column) {
-                        $this->metadata[$property->getName()] = $instance;
-                        continue 2;
-                    }
+                    $this->metadata[$property->getName()] = $attr->newInstance();
+                    continue 2;
                 }
             }
         }
@@ -164,9 +159,20 @@ abstract class Model implements \JsonSerializable
 
         $castedValue = $this->castValueForProperty($columnDefinition, $property, $value);
 
-        $property->setAccessible(true);
+        self::makeAccessible($property);
+
         $property->setValue($this, $castedValue);
-        $property->setAccessible(false);
+    }
+
+    /**
+     * Non-public properties are accessible via reflection by default since PHP 8.1,
+     * while ReflectionProperty::setAccessible() is deprecated since PHP 8.5.
+     */
+    private static function makeAccessible(\ReflectionProperty $property): void
+    {
+        if (PHP_VERSION_ID < 80100) {
+            $property->setAccessible(true);
+        }
     }
 
     /**
@@ -324,7 +330,7 @@ abstract class Model implements \JsonSerializable
             }
 
             try {
-                /** @var object $value */
+                /** @var int|string $value */
                 return $enumClass::from($value);
             } catch (\Throwable $exception) {
                 throw new CastingException(sprintf('Invalid backed value for enum "%s".', $enumClass), 0, $exception);
