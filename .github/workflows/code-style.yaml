@@ -1,6 +1,11 @@
 name: Code Style
 
-on: [pull_request]
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   run:
@@ -8,22 +13,25 @@ jobs:
     strategy:
       matrix:
         operating-system: [ubuntu-latest]
-        php-versions: ['7.4', '8.0', '8.1', '8.2', '8.3', '8.4']
+        php-versions: ['7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5']
       fail-fast: false
     name: PHP ${{ matrix.php-versions }} @ ${{ matrix.operating-system }}
     steps:
       - name: Checkout
-        uses: actions/checkout@master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Install PHP
-        uses: shivammathur/setup-php@master
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: ${{ matrix.php-versions }}
           tools: 'composer:v2'
-          extensions: pcov, mbstring, posix
+          extensions: mbstring, posix
+          coverage: none
 
       - name: Install dependencies
-        run: composer install --prefer-dist --no-progress --no-suggest ${{ matrix.composer-options }}
+        run: composer install --prefer-dist --no-progress
 
-      - name: Run the static analysis
+      - name: Check the code style
         run: composer run cs

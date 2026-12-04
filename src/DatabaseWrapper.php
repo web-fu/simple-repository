@@ -18,7 +18,7 @@ use WebFu\SimpleRepository\Exception\RepositoryException;
 class DatabaseWrapper
 {
     private \PDO $connection;
-    private \PDOStatement $stmt;
+    private ?\PDOStatement $stmt = null;
 
     public function __construct(
         \PDO $connection
@@ -46,7 +46,11 @@ class DatabaseWrapper
 
     public function prepareQuery(string $query): self
     {
-        $stmt = $this->connection->prepare($query);
+        try {
+            $stmt = $this->connection->prepare($query);
+        } catch (\PDOException $e) {
+            throw new RepositoryException('Prepare Error: '.$e->getMessage().' in the query:'.$query, (int) $e->getCode(), $e);
+        }
 
         if (!$stmt) {
             $errorInfo = $this->connection->errorInfo();
@@ -60,50 +64,76 @@ class DatabaseWrapper
 
     /**
      * @param array<non-falsy-string, mixed> $data
+     *
+     * @throws RepositoryException
      */
     public function bindData(array $data): self
     {
+        $stmt = $this->statement();
+
         foreach ($data as $key => $value) {
-            $type = self::getPdoType($value);
             try {
-                $this->stmt->bindValue($key, $value, $type);
+                $bound = $stmt->bindValue($key, $value, self::getPdoType($value));
             } catch (\Throwable $e) {
-                throw new RepositoryException('Bind Error on '.$key.': '.$e->getMessage(), $e->getCode(), $e);
+                throw new RepositoryException('Bind Error on '.$key.': '.$e->getMessage(), (int) $e->getCode(), $e);
+            }
+
+            if (!$bound) {
+                throw new RepositoryException('Bind Error on '.$key.': '.self::errorMessage($stmt));
             }
         }
 
         return $this;
     }
 
-    public function execute(): self {
+    /**
+     * @throws RepositoryException
+     */
+    public function execute(): self
+    {
+        $stmt = $this->statement();
+
         try {
-            $this->stmt->execute();
+            $executed = $stmt->execute();
         } catch (\Throwable $e) {
-            throw new RepositoryException('Execute Error:'.$e->getMessage(), $e->getCode(), $e);
+            throw new RepositoryException('Execute Error:'.$e->getMessage(), (int) $e->getCode(), $e);
+        }
+
+        if (!$executed) {
+            throw new RepositoryException('Execute Error:'.self::errorMessage($stmt));
         }
 
         return $this;
     }
 
+    /**
+     * @throws RepositoryException
+     */
     public function beginTransaction(): self
     {
-        $this->connection->beginTransaction();
-
-        return $this;
+        return $this->runTransactionCommand('Begin Transaction', function (): bool {
+            return $this->connection->beginTransaction();
+        });
     }
 
+    /**
+     * @throws RepositoryException
+     */
     public function commit(): self
     {
-        $this->connection->commit();
-
-        return $this;
+        return $this->runTransactionCommand('Commit', function (): bool {
+            return $this->connection->commit();
+        });
     }
 
+    /**
+     * @throws RepositoryException
+     */
     public function rollback(): self
     {
-        $this->connection->rollback();
-
-        return $this;
+        return $this->runTransactionCommand('Rollback', function (): bool {
+            return $this->connection->rollBack();
+        });
     }
 
     /**
@@ -111,7 +141,7 @@ class DatabaseWrapper
      */
     public function getValue()
     {
-        return $this->stmt->fetch(\PDO::FETCH_COLUMN);
+        return $this->statement()->fetch(\PDO::FETCH_COLUMN);
     }
 
     /**
@@ -120,7 +150,7 @@ class DatabaseWrapper
     public function getRow(): array
     {
         /** @var array<string, mixed>|false  */
-        $result = $this->stmt->fetch(\PDO::FETCH_ASSOC);
+        $result = $this->statement()->fetch(\PDO::FETCH_ASSOC);
 
         return $result ?: [];
     }
@@ -130,7 +160,7 @@ class DatabaseWrapper
      */
     public function getColumn(): array
     {
-        $result = $this->stmt->fetchAll(\PDO::FETCH_COLUMN);
+        $result = $this->statement()->fetchAll(\PDO::FETCH_COLUMN);
 
         return $result ?: [];
     }
@@ -140,7 +170,7 @@ class DatabaseWrapper
      */
     public function getTable(): array
     {
-        $result = $this->stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $result = $this->statement()->fetchAll(\PDO::FETCH_ASSOC);
 
         return $result ?: [];
     }
@@ -150,29 +180,36 @@ class DatabaseWrapper
      */
     public function getTableIterator(): \Iterator
     {
-        while ($result = $this->stmt->fetch(\PDO::FETCH_ASSOC)) {
+        $stmt = $this->statement();
+
+        while ($result = $stmt->fetch(\PDO::FETCH_ASSOC)) {
             /** @var array<string, mixed> $result */
             yield $result;
         }
     }
 
     /**
-     * @return array<string, array<mixed>>
+     * Rows are grouped by the value of the first selected column, which is removed from the rows.
+     *
+     * @return array<int|string, array<int, array<string, mixed>>>
      */
     public function getGroup(): array
     {
-        /** @var array<string, array<mixed>> $result */
-        $result = $this->stmt->fetchAll(\PDO::FETCH_GROUP);
+        /** @var array<int|string, array<int, array<string, mixed>>> $result */
+        $result = $this->statement()->fetchAll(\PDO::FETCH_GROUP | \PDO::FETCH_ASSOC);
 
         return $result ?: [];
     }
 
     /**
-     * @return array<string, array<mixed>>
+     * Rows are indexed by the value of the first selected column, which is removed from the rows.
+     *
+     * @return array<int|string, array<string, mixed>>
      */
     public function getUniqueGroup(): array
     {
-        $result = $this->stmt->fetchAll(\PDO::FETCH_GROUP | \PDO::FETCH_UNIQUE);
+        /** @var array<int|string, array<string, mixed>> $result */
+        $result = $this->statement()->fetchAll(\PDO::FETCH_GROUP | \PDO::FETCH_UNIQUE | \PDO::FETCH_ASSOC);
 
         return $result ?: [];
     }
@@ -182,7 +219,7 @@ class DatabaseWrapper
      */
     public function getKeyPair(): array
     {
-        $result = $this->stmt->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $result = $this->statement()->fetchAll(\PDO::FETCH_KEY_PAIR);
 
         return $result ?: [];
     }
@@ -207,5 +244,42 @@ class DatabaseWrapper
             default:
                 return \PDO::PARAM_STR;
         }
+    }
+
+    /**
+     * @throws RepositoryException
+     */
+    private function statement(): \PDOStatement
+    {
+        if ($this->stmt === null) {
+            throw new RepositoryException('No statement has been prepared: call query() or prepareQuery() first.');
+        }
+
+        return $this->stmt;
+    }
+
+    /**
+     * @param callable(): bool $command
+     *
+     * @throws RepositoryException
+     */
+    private function runTransactionCommand(string $label, callable $command): self
+    {
+        try {
+            $succeeded = $command();
+        } catch (\PDOException $e) {
+            throw new RepositoryException($label.' Error: '.$e->getMessage(), (int) $e->getCode(), $e);
+        }
+
+        if (!$succeeded) {
+            throw new RepositoryException($label.' Error: '.(string) ($this->connection->errorInfo()[2] ?? 'unknown error'));
+        }
+
+        return $this;
+    }
+
+    private static function errorMessage(\PDOStatement $stmt): string
+    {
+        return (string) ($stmt->errorInfo()[2] ?? 'unknown error');
     }
 }
