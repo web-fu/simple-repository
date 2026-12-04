@@ -36,13 +36,11 @@ interface RepositoryInterface
 
     /**
      * @param object|array<string, mixed> $entity
-     *
      */
     public function save($entity): void;
 
     /**
      * @param object|array<string, mixed> $entity
-     *
      */
     public function delete($entity): void;
 }
