@@ -15,9 +15,12 @@ namespace WebFu\SimpleRepository\Tests;
 use PHPUnit\Framework\TestCase;
 use WebFu\SimpleRepository\DatabaseWrapper;
 use WebFu\SimpleRepository\Exception\RepositoryException;
+use WebFu\SimpleRepository\Tests\Fixtures\FailingBindStatement;
+use WebFu\SimpleRepository\Tests\Fixtures\SqlStatePdoException;
 
 /**
  * @coversDefaultClass \WebFu\SimpleRepository\DatabaseWrapper
+ * @covers \WebFu\SimpleRepository\DatabaseWrapper
  */
 class DatabaseWrapperTest extends TestCase
 {
@@ -43,6 +46,11 @@ class DatabaseWrapperTest extends TestCase
         $this->pdo->exec("INSERT INTO user (username, status) VALUES ('foo', 1), ('bar', 1), ('baz', 0)");
 
         $this->databaseWrapper = new DatabaseWrapper($this->pdo);
+    }
+
+    protected function tearDown(): void
+    {
+        FailingBindStatement::$throw = true;
     }
 
     /**
@@ -138,11 +146,13 @@ class DatabaseWrapperTest extends TestCase
      */
     public function testGetGroup(): void
     {
-        /** @var array<int, array<int, array<string, mixed>>> $group */
         $group = $this->databaseWrapper->query('SELECT status, username FROM user ORDER BY id')->getGroup();
 
-        $this->assertSame(['foo', 'bar'], array_column($group[1], 'username'));
-        $this->assertSame(['baz'], array_column($group[0], 'username'));
+        $this->assertEquals([
+            1 => [['username' => 'foo'], ['username' => 'bar']],
+            0 => [['username' => 'baz']],
+        ], $group);
+        $this->assertSame([], $this->databaseWrapper->query('SELECT status, username FROM user WHERE id = :id', ['id' => 999])->getGroup());
     }
 
     /**
@@ -152,9 +162,12 @@ class DatabaseWrapperTest extends TestCase
     {
         $group = $this->databaseWrapper->query('SELECT username, id, status FROM user ORDER BY id')->getUniqueGroup();
 
-        $this->assertSame(['foo', 'bar', 'baz'], array_keys($group));
-        $this->assertEquals(1, $group['foo']['id']);
-        $this->assertEquals(0, $group['baz']['status']);
+        $this->assertEquals([
+            'foo' => ['id' => 1, 'status' => 1],
+            'bar' => ['id' => 2, 'status' => 1],
+            'baz' => ['id' => 3, 'status' => 0],
+        ], $group);
+        $this->assertSame([], $this->databaseWrapper->query('SELECT username, id FROM user WHERE id = :id', ['id' => 999])->getUniqueGroup());
     }
 
     /**
@@ -247,5 +260,155 @@ class DatabaseWrapperTest extends TestCase
         $this->expectExceptionMessage('Missing Data to complete query');
 
         $this->databaseWrapper->query('SELECT * FROM user WHERE id = :id');
+    }
+
+    /**
+     * @covers ::prepareQuery
+     */
+    public function testPrepareErrorIsWrappedInRepositoryException(): void
+    {
+        try {
+            $this->databaseWrapper->prepareQuery('SELEC nonsense');
+            $this->fail('A RepositoryException was expected.');
+        } catch (RepositoryException $e) {
+            $this->assertStringStartsWith('Prepare Error:', $e->getMessage());
+            $this->assertStringEndsWith('in the query:SELEC nonsense', $e->getMessage());
+            $this->assertInstanceOf(\PDOException::class, $e->getPrevious());
+        }
+    }
+
+    /**
+     * @covers ::prepareQuery
+     */
+    public function testPrepareErrorIsReportedWhenPdoDoesNotThrow(): void
+    {
+        $this->pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_SILENT);
+
+        $this->expectException(RepositoryException::class);
+        $this->expectExceptionMessage('Prepare Error:');
+
+        $this->databaseWrapper->prepareQuery('SELEC nonsense');
+    }
+
+    /**
+     * @covers ::execute
+     */
+    public function testExecuteErrorIsReportedWhenPdoDoesNotThrow(): void
+    {
+        $this->pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_SILENT);
+
+        $this->expectException(RepositoryException::class);
+        $this->expectExceptionMessage('Execute Error:UNIQUE constraint failed');
+
+        $this->databaseWrapper->query('INSERT INTO user (username) VALUES (:username)', ['username' => 'foo']);
+    }
+
+    /**
+     * @covers ::bindData
+     */
+    public function testBindErrorWithSqlStateCodeIsWrappedInRepositoryException(): void
+    {
+        FailingBindStatement::$throw = true;
+        $this->pdo->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [FailingBindStatement::class]);
+
+        try {
+            $this->databaseWrapper->prepareQuery('SELECT :a')->bindData([':a' => 1]);
+            $this->fail('A RepositoryException was expected.');
+        } catch (RepositoryException $e) {
+            $this->assertSame('Bind Error on :a: Invalid parameter number', $e->getMessage());
+            $this->assertSame(0, $e->getCode());
+            $this->assertInstanceOf(SqlStatePdoException::class, $e->getPrevious());
+        }
+    }
+
+    /**
+     * @covers ::bindData
+     */
+    public function testBindErrorIsReportedWhenPdoDoesNotThrow(): void
+    {
+        FailingBindStatement::$throw = false;
+        $this->pdo->setAttribute(\PDO::ATTR_STATEMENT_CLASS, [FailingBindStatement::class]);
+
+        $this->expectException(RepositoryException::class);
+        $this->expectExceptionMessage('Bind Error on :a');
+
+        $this->databaseWrapper->prepareQuery('SELECT :a')->bindData([':a' => 1]);
+    }
+
+    /**
+     * @covers ::bindData
+     * @covers ::execute
+     * @covers ::getRow
+     */
+    public function testUsingTheWrapperBeforePreparingAStatementThrows(): void
+    {
+        $this->expectException(RepositoryException::class);
+        $this->expectExceptionMessage('No statement has been prepared');
+
+        $this->databaseWrapper->getRow();
+    }
+
+    /**
+     * @covers ::commit
+     * @covers ::rollback
+     * @covers ::beginTransaction
+     *
+     * @dataProvider provideTransactionCommands
+     */
+    public function testTransactionErrorsAreWrappedInRepositoryException(string $command, string $expectedMessage): void
+    {
+        $this->expectException(RepositoryException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        if ($command === 'beginTransaction') {
+            $this->databaseWrapper->beginTransaction();
+        }
+
+        $this->databaseWrapper->{$command}();
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideTransactionCommands(): iterable
+    {
+        yield 'begin twice' => ['beginTransaction', 'Begin Transaction Error:'];
+        yield 'commit without transaction' => ['commit', 'Commit Error:'];
+        yield 'rollback without transaction' => ['rollback', 'Rollback Error:'];
+    }
+
+    /**
+     * @covers ::commit
+     * @covers ::rollback
+     * @covers ::beginTransaction
+     *
+     * @dataProvider provideTransactionCommands
+     */
+    public function testTransactionCommandReturningFalseIsReported(string $command, string $expectedMessage): void
+    {
+        $pdo = new class('sqlite::memory:') extends \PDO {
+            #[\ReturnTypeWillChange]
+            public function beginTransaction()
+            {
+                return false;
+            }
+
+            #[\ReturnTypeWillChange]
+            public function commit()
+            {
+                return false;
+            }
+
+            #[\ReturnTypeWillChange]
+            public function rollBack()
+            {
+                return false;
+            }
+        };
+
+        $this->expectException(RepositoryException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        (new DatabaseWrapper($pdo))->{$command}();
     }
 }

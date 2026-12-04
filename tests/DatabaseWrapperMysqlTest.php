@@ -22,6 +22,7 @@ use WebFu\SimpleRepository\DatabaseWrapper;
  * @group mysql
  *
  * @coversDefaultClass \WebFu\SimpleRepository\DatabaseWrapper
+ * @covers \WebFu\SimpleRepository\DatabaseWrapper
  */
 class DatabaseWrapperMysqlTest extends TestCase
 {
