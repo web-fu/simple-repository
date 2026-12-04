@@ -18,3 +18,9 @@ class TestStatusBackedIntEnum
     public const INACTIVE = 0;
     public const ACTIVE = 1;
 }
+
+class TestStatusSwappedEnum
+{
+    public const A = 'B';
+    public const B = 'A';
+}

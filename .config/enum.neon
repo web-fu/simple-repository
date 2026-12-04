@@ -4,9 +4,11 @@ parameters:
             - ../tests/Enums/TestStatusBackedIntEnum.php
             - ../tests/Enums/TestStatusBackedStringEnum.php
             - ../tests/Enums/TestStatusEnum.php
+            - ../tests/Enums/TestStatusSwappedEnum.php
         analyseAndScan:
             - ../tests/Enums/TestStatusBackedIntEnum.php
             - ../tests/Enums/TestStatusBackedStringEnum.php
             - ../tests/Enums/TestStatusEnum.php
+            - ../tests/Enums/TestStatusSwappedEnum.php
     scanFiles:
         - enum-stubs.php

@@ -31,25 +31,30 @@ abstract class Model implements \JsonSerializable
         foreach ($data as $key => $value) {
             $this->setOrIgnore($key, $value);
         }
+
+        $this->applyDefaults($data);
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     #[\ReturnTypeWillChange]
-    public function jsonSerialize() {
+    public function jsonSerialize()
+    {
         $result = [];
         foreach ($this->metadata as $propertyName => $column) {
             $property = new \ReflectionProperty(get_class($this), $propertyName);
             self::makeAccessible($property);
+
+            // Columns that have not been hydrated are left out instead of failing.
+            if (!$property->isInitialized($this)) {
+                continue;
+            }
+
             $value = $property->getValue($this);
-            if (
-                ($column->getType() === Column::DATETIME || $column->getType() === Column::DATETIME_IMMUTABLE)
-                && $value instanceof \DateTimeInterface
-            ) {
+            if ($value instanceof \DateTimeInterface) {
                 // Serialize using the configured format, falling back to DATE_ATOM.
-                $format = $column->getFormat();
-                if ($format === null) {
-                    $format = DATE_ATOM;
-                }
-                $value = $value->format($format);
+                $value = $value->format($column->getFormat() ?? DATE_ATOM);
             }
             if (self::isEnumObject($value)) {
                 $value = self::normalizeEnumForSerialization($value);
@@ -59,80 +64,24 @@ abstract class Model implements \JsonSerializable
         return $result;
     }
 
-    private function init(): void {
+    private function init(): void
+    {
         $reflection = new \ReflectionClass($this);
-        $properties = $reflection->getProperties();
-        foreach ($properties as $property) {
-            /** @var string $docComment */
-            $docComment = preg_replace('#^\s*/\*\*([^/]+)\*/\s*$#', '$1', $property->getDocComment() ?: '');
-            $docComment = preg_replace('/\R/', PHP_EOL, $docComment);
-
-            /** @phpstan-ignore-next-line */
-            $sanitized = trim(preg_replace('/^\s*\*\s*(.+)/m', '$1', $docComment));
-
-            $annotations = array_filter(explode(PHP_EOL, $sanitized));
-
-            $columnsByAnnotation = array_filter($annotations, function($annotation) {
-                return stripos($annotation, '@column') !== false;
-            });
-
-            // parse annotation strings like: @column(name="email", nullable=false, length=150)
-            $parsedFromAnnotation = null;
-            foreach ($columnsByAnnotation as $column) {
-                if (!preg_match('/@column\s*(?:\((.*)\))?/i', $column, $m)) {
+        foreach ($reflection->getProperties() as $property) {
+            $docComment = $property->getDocComment();
+            if ($docComment !== false) {
+                $column = ColumnAnnotationParser::parse($docComment, $property->getName());
+                if ($column !== null) {
+                    $this->metadata[$property->getName()] = $column;
                     continue;
                 }
-                $parsed = [];
-                if (!empty($m[1])) {
-                    $inside = $m[1];
-                    preg_match_all('/\s*(name|type|default|nullable|length|format)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^,)\s]+))\s*(?:,|$)/i', $inside, $pairs, PREG_SET_ORDER);
-                    foreach ($pairs as $p) {
-                        $key = $p[1];
-                        /** @phpstan-ignore-next-line */
-                        $value = $p[2] !== '' ? $p[2] : ($p[3] !== '' ? $p[3] : $p[4]);
-                        $lower = strtolower($value);
-                        if ($lower === 'false') {
-                            $value = false;
-                        } elseif ($lower === 'true') {
-                            $value = true;
-                        } elseif (is_numeric($value) && ctype_digit((string)$value)) {
-                            $value = (int)$value;
-                        }
-                        $parsed[$key] = $value;
-                    }
-                }
-                $parsedFromAnnotation = $parsed;
             }
 
-            if ($parsedFromAnnotation !== null) {
-                // convert parsed annotation parameters into a Column instance
-                $this->metadata[$property->getName()] = new Column(
-                    /** @phpstan-ignore-next-line */
-                    $parsedFromAnnotation['name'] ?? $property->getName(),
-                        /** @phpstan-ignore-next-line */
-                    $parsedFromAnnotation['type']        ?? null,
-                        $parsedFromAnnotation['default'] ?? null,
-                        /** @phpstan-ignore-next-line */
-                    $parsedFromAnnotation['nullable'] ?? false,
-                        /** @phpstan-ignore-next-line */
-                        $parsedFromAnnotation['length'] ?? null,
-                        /** @phpstan-ignore-next-line */
-                        $parsedFromAnnotation['format'] ?? null,
-                );
-                continue;
-            }
-
-            // if running on PHP 8+ handle attributes
-            if (defined('PHP_VERSION_ID') && PHP_VERSION_ID >= 80000) {
-                $attributes = $property->getAttributes();
-                /** @var \ReflectionAttribute<Column>[] $columnsByAttribute */
-                $columnsByAttribute = array_filter($attributes, function($attribute) {
-                    return $attribute->getName() === Column::class;
-                });
-
-                foreach ($columnsByAttribute as $attr) {
-                    $this->metadata[$property->getName()] = $attr->newInstance();
-                    continue 2;
+            // Attributes are supported since PHP 8.0 only
+            if (PHP_VERSION_ID >= 80000) {
+                $attributes = $property->getAttributes(Column::class);
+                if ($attributes) {
+                    $this->metadata[$property->getName()] = $attributes[0]->newInstance();
                 }
             }
         }
@@ -165,6 +114,31 @@ abstract class Model implements \JsonSerializable
     }
 
     /**
+     * Applies the default value of the columns that are missing from the data,
+     * unless the property already holds a value (e.g. a PHP property initializer).
+     *
+     * @param array<string, mixed> $data
+     */
+    private function applyDefaults(array $data): void
+    {
+        foreach ($this->metadata as $propertyName => $column) {
+            $default = $column->getDefault();
+            if ($default === null || array_key_exists($column->getName(), $data)) {
+                continue;
+            }
+
+            $property = new \ReflectionProperty(get_class($this), $propertyName);
+            self::makeAccessible($property);
+
+            if ($property->isInitialized($this)) {
+                continue;
+            }
+
+            $property->setValue($this, $this->castValueForProperty($column, $property, $default));
+        }
+    }
+
+    /**
      * Non-public properties are accessible via reflection by default since PHP 8.1,
      * while ReflectionProperty::setAccessible() is deprecated since PHP 8.5.
      */
@@ -182,6 +156,15 @@ abstract class Model implements \JsonSerializable
     private function castValueForProperty(Column $column, \ReflectionProperty $property, $value)
     {
         if ($value === null) {
+            $type = $property->getType();
+            if ($type !== null && !$type->allowsNull()) {
+                throw new CastingException(sprintf(
+                    'Column "%s" cannot be null: property "%s" is not nullable.',
+                    $column->getName(),
+                    $property->getName()
+                ));
+            }
+
             return null;
         }
 
@@ -195,7 +178,7 @@ abstract class Model implements \JsonSerializable
                 throw new CastingException('Enum cast requires an enum-typed property.');
             }
 
-            return self::castValue($column->getType(), $value);
+            return self::castValue($column->getType(), $value, $column->getFormat());
         }
 
         $propertyType = $property->getType();
@@ -219,29 +202,23 @@ abstract class Model implements \JsonSerializable
 
         switch ($typeName) {
             case 'int':
-                if (!is_numeric($value)) {
+                $int = self::toIntOrNull($value);
+                if ($int === null) {
                     throw new CastingException('AUTO cast failed: value cannot be cast to int.');
                 }
-                return (int)$value;
+                return $int;
             case 'float':
-                if (!is_numeric($value)) {
+                $float = self::toFloatOrNull($value);
+                if ($float === null) {
                     throw new CastingException('AUTO cast failed: value cannot be cast to float.');
                 }
-                return (float)$value;
+                return $float;
             case 'bool':
-                if (is_bool($value)) {
-                    return $value;
+                $bool = self::toBoolOrNull($value);
+                if ($bool === null) {
+                    throw new CastingException('AUTO cast failed: value cannot be cast to bool.');
                 }
-                if (is_int($value)) {
-                    return (bool)$value;
-                }
-                if (is_string($value)) {
-                    $casted = filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-                    if ($casted !== null) {
-                        return $casted;
-                    }
-                }
-                throw new CastingException('AUTO cast failed: value cannot be cast to bool.');
+                return $bool;
             case 'string':
                 if (is_scalar($value)) {
                     return (string)$value;
@@ -253,9 +230,9 @@ abstract class Model implements \JsonSerializable
                 }
                 throw new CastingException('AUTO cast failed: value cannot be cast to array.');
             case 'DateTime':
-                return self::castValue(Column::DATETIME, $value);
+                return self::castValue(Column::DATETIME, $value, $column->getFormat());
             case 'DateTimeImmutable':
-                return self::castValue(Column::DATETIME_IMMUTABLE, $value);
+                return self::castValue(Column::DATETIME_IMMUTABLE, $value, $column->getFormat());
             default:
                 return $value;
         }
@@ -317,23 +294,28 @@ abstract class Model implements \JsonSerializable
             return $value;
         }
 
-        if (is_string($value)) {
-            $enumCaseByName = self::resolveEnumCaseByName($enumClass, $value);
-            if ($enumCaseByName !== null) {
-                return $enumCaseByName;
-            }
-        }
-
         if (self::isBackedEnumType($enumClass)) {
             if (!is_string($value) && !is_int($value)) {
                 throw new CastingException(sprintf('Enum "%s" expects a string or int backed value, or a valid case name.', $enumClass));
             }
 
-            try {
-                /** @var int|string $value */
-                return $enumClass::from($value);
-            } catch (\Throwable $exception) {
-                throw new CastingException(sprintf('Invalid backed value for enum "%s".', $enumClass), 0, $exception);
+            // The backed value wins over the case name: that is what the database stores.
+            $enumCase = self::resolveBackedEnumCase($enumClass, $value);
+            if ($enumCase === null && is_string($value)) {
+                $enumCase = self::resolveEnumCaseByName($enumClass, $value);
+            }
+
+            if ($enumCase === null) {
+                throw new CastingException(sprintf('Invalid backed value for enum "%s".', $enumClass));
+            }
+
+            return $enumCase;
+        }
+
+        if (is_string($value)) {
+            $enumCaseByName = self::resolveEnumCaseByName($enumClass, $value);
+            if ($enumCaseByName !== null) {
+                return $enumCaseByName;
             }
         }
 
@@ -346,6 +328,28 @@ abstract class Model implements \JsonSerializable
         }
 
         throw new CastingException(sprintf('Enum "%s" expects a valid case name string or a non-negative case index.', $enumClass));
+    }
+
+    /**
+     * Resolves a backed enum case, converting the value to the backing type of the enum
+     * (databases may return integers as strings, and the other way round).
+     *
+     * @param int|string $value
+     */
+    private static function resolveBackedEnumCase(string $enumClass, $value): ?object
+    {
+        /** @var list<\BackedEnum> $cases */
+        $cases = $enumClass::cases();
+        if (!$cases) {
+            return null;
+        }
+
+        $backedValue = is_int($cases[0]->value) ? self::toIntOrNull($value) : (string) $value;
+        if ($backedValue === null) {
+            return null;
+        }
+
+        return $enumClass::tryFrom($backedValue);
     }
 
     /**
@@ -369,27 +373,31 @@ abstract class Model implements \JsonSerializable
     /**
      * @param string|null $type
      * @param mixed $value
+     * @param string|null $format
      * @throws CastingException
      * @return array<mixed>|bool|\DateTime|\DateTimeImmutable|float|int|string
      */
-    private static function castValue(?string $type, $value)
+    private static function castValue(?string $type, $value, ?string $format = null)
     {
         switch ($type) {
             case Column::INTEGER:
-                if (!is_int($value)) {
-                    throw new CastingException('Integer value must be an integer.');
+                $int = self::toIntOrNull($value);
+                if ($int === null) {
+                    throw new CastingException('Integer value must be an integer or an integral numeric string.');
                 }
-                return (int)$value;
+                return $int;
             case Column::FLOAT:
-                if(!is_float($value) && !is_int($value)) {
-                    throw new CastingException('Float value must be a float or an integer.');
+                $float = self::toFloatOrNull($value);
+                if ($float === null) {
+                    throw new CastingException('Float value must be a float, an integer or a numeric string.');
                 }
-                return (float)$value;
+                return $float;
             case Column::BOOLEAN:
-                if (!is_bool($value) && !is_int($value)) {
-                    throw new CastingException('Boolean value must be a boolean or an integer.');
+                $bool = self::toBoolOrNull($value);
+                if ($bool === null) {
+                    throw new CastingException('Boolean value must be a boolean, an integer or a boolean-like string.');
                 }
-                return (bool)$value;
+                return $bool;
             case Column::JSON:
                 if (is_array($value)) {
                     $encoded = json_encode($value);
@@ -413,17 +421,105 @@ abstract class Model implements \JsonSerializable
                 if (!is_string($value) && !($value instanceof \DateTime)) {
                     throw new CastingException('DateTime value must be a string or a DateTime instance.');
                 }
-                return $value instanceof \DateTime ? $value : new \DateTime((string) $value);
+                return $value instanceof \DateTime ? $value : self::createDate(\DateTime::class, (string) $value, $format);
             case Column::DATETIME_IMMUTABLE:
                 if (!is_string($value) && !($value instanceof \DateTimeImmutable)) {
                     throw new CastingException('DateTimeImmutable value must be a string or a DateTimeImmutable instance.');
                 }
-                return $value instanceof \DateTimeImmutable ? $value : new \DateTimeImmutable((string) $value);
+                return $value instanceof \DateTimeImmutable ? $value : self::createDate(\DateTimeImmutable::class, (string) $value, $format);
             default:
                 if (!is_string($value) && !is_numeric($value) && !is_bool($value)) {
                     throw new CastingException('String value must be a string, a numeric or a boolean.');
                 }
                 return (string)$value;
         }
+    }
+
+    /**
+     * Parses the value using the column format first (resetting the fields it does not contain, so that
+     * "Y-m-d" gives midnight), then falls back to the generic date parser for values in any other format.
+     *
+     * @template T of \DateTime|\DateTimeImmutable
+     *
+     * @param class-string<T> $class
+     *
+     * @throws CastingException
+     *
+     * @return T
+     */
+    private static function createDate(string $class, string $value, ?string $format)
+    {
+        if ($format !== null) {
+            $date = $class::createFromFormat('!'.$format, $value);
+            if ($date !== false) {
+                return $date;
+            }
+        }
+
+        try {
+            return new $class($value);
+        } catch (\Exception $exception) {
+            throw new CastingException(sprintf('Invalid date "%s": %s', $value, $exception->getMessage()), 0, $exception);
+        }
+    }
+
+    /**
+     * Converts integers, integral floats and integral numeric strings; anything lossy or invalid gives null.
+     *
+     * @param mixed $value
+     */
+    private static function toIntOrNull($value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+
+        if (is_string($value) && preg_match('/^\s*([+-]?)0*(\d+)\s*$/', $value, $matches)) {
+            $int = filter_var($matches[1].$matches[2], FILTER_VALIDATE_INT);
+
+            return $int === false ? null : $int;
+        }
+
+        if (is_float($value) || (is_string($value) && is_numeric($value))) {
+            $float = (float) $value;
+            // 2 ** 63 is the first float outside of the 64 bit integer range
+            if (is_finite($float) && floor($float) === $float && abs($float) < 9.2233720368547758E+18) {
+                return (int) $float;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param mixed $value
+     */
+    private static function toFloatOrNull($value): ?float
+    {
+        if (is_float($value) || is_int($value) || (is_string($value) && is_numeric($value))) {
+            return (float) $value;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param mixed $value
+     */
+    private static function toBoolOrNull($value): ?bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if (is_int($value)) {
+            return (bool) $value;
+        }
+
+        if (is_string($value)) {
+            return filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        }
+
+        return null;
     }
 }
