@@ -17,22 +17,17 @@ use WebFu\SimpleRepository\Exception\CastingException;
 abstract class Model implements \JsonSerializable
 {
     /**
-     * @var array<string, Column>
-     */
-    private array $metadata = [];
-
-    /**
      * @param array<string, mixed> $data
      */
     public function __construct(array $data = [])
     {
-        $this->init();
+        $metadata = ModelMetadata::of(static::class);
 
         foreach ($data as $key => $value) {
-            $this->setOrIgnore($key, $value);
+            $this->setOrIgnore($metadata, $key, $value);
         }
 
-        $this->applyDefaults($data);
+        $this->applyDefaults($metadata, $data);
     }
 
     /**
@@ -41,10 +36,11 @@ abstract class Model implements \JsonSerializable
     #[\ReturnTypeWillChange]
     public function jsonSerialize()
     {
+        $metadata = ModelMetadata::of(static::class);
+
         $result = [];
-        foreach ($this->metadata as $propertyName => $column) {
-            $property = new \ReflectionProperty(get_class($this), $propertyName);
-            self::makeAccessible($property);
+        foreach ($metadata->getColumns() as $propertyName => $column) {
+            $property = $metadata->getProperty($propertyName);
 
             // Columns that have not been hydrated are left out instead of failing.
             if (!$property->isInitialized($this)) {
@@ -64,53 +60,20 @@ abstract class Model implements \JsonSerializable
         return $result;
     }
 
-    private function init(): void
-    {
-        $reflection = new \ReflectionClass($this);
-        foreach ($reflection->getProperties() as $property) {
-            $docComment = $property->getDocComment();
-            if ($docComment !== false) {
-                $column = ColumnAnnotationParser::parse($docComment, $property->getName());
-                if ($column !== null) {
-                    $this->metadata[$property->getName()] = $column;
-                    continue;
-                }
-            }
-
-            // Attributes are supported since PHP 8.0 only
-            if (PHP_VERSION_ID >= 80000) {
-                $attributes = $property->getAttributes(Column::class);
-                if ($attributes) {
-                    $this->metadata[$property->getName()] = $attributes[0]->newInstance();
-                }
-            }
-        }
-    }
-
     /**
      * @param string $key
      * @param mixed $value
      */
-    private function setOrIgnore(string $key, $value): void
+    private function setOrIgnore(ModelMetadata $metadata, string $key, $value): void
     {
-        $column = array_filter($this->metadata, function(string $propertyName) use ($key) {
-            return $this->metadata[$propertyName]->getName() === $key;
-        }, ARRAY_FILTER_USE_KEY);
-
-        if (!$column) {
+        $propertyName = $metadata->getPropertyName($key);
+        if ($propertyName === null) {
             return;
         }
 
-        $propertyName     = array_key_first($column);
-        $columnDefinition = $column[$propertyName];
+        $property = $metadata->getProperty($propertyName);
 
-        $property = new \ReflectionProperty(get_class($this), $propertyName);
-
-        $castedValue = $this->castValueForProperty($columnDefinition, $property, $value);
-
-        self::makeAccessible($property);
-
-        $property->setValue($this, $castedValue);
+        $property->setValue($this, $this->castValueForProperty($metadata->getColumn($propertyName), $property, $value));
     }
 
     /**
@@ -119,33 +82,20 @@ abstract class Model implements \JsonSerializable
      *
      * @param array<string, mixed> $data
      */
-    private function applyDefaults(array $data): void
+    private function applyDefaults(ModelMetadata $metadata, array $data): void
     {
-        foreach ($this->metadata as $propertyName => $column) {
+        foreach ($metadata->getColumns() as $propertyName => $column) {
             $default = $column->getDefault();
             if ($default === null || array_key_exists($column->getName(), $data)) {
                 continue;
             }
 
-            $property = new \ReflectionProperty(get_class($this), $propertyName);
-            self::makeAccessible($property);
-
+            $property = $metadata->getProperty($propertyName);
             if ($property->isInitialized($this)) {
                 continue;
             }
 
             $property->setValue($this, $this->castValueForProperty($column, $property, $default));
-        }
-    }
-
-    /**
-     * Non-public properties are accessible via reflection by default since PHP 8.1,
-     * while ReflectionProperty::setAccessible() is deprecated since PHP 8.5.
-     */
-    private static function makeAccessible(\ReflectionProperty $property): void
-    {
-        if (PHP_VERSION_ID < 80100) {
-            $property->setAccessible(true);
         }
     }
 

@@ -1234,4 +1234,39 @@ class ModelTest extends TestCase
 
         $this->assertSame(['age' => null, 'note' => null], (new $modelClass(['age' => null, 'note' => null]))->jsonSerialize());
     }
+
+    public function testInstancesOfTheSameClassDoNotShareState(): void
+    {
+        $first  = new CastingModel(['explicit_int' => 1, 'auto_int' => 10]);
+        $second = new CastingModel(['explicit_int' => 2]);
+
+        $this->assertSame(['explicit_int' => 1, 'auto_int' => 10], $first->jsonSerialize());
+        $this->assertSame(['explicit_int' => 2], $second->jsonSerialize());
+        $this->assertEquals($first, new CastingModel(['explicit_int' => 1, 'auto_int' => 10]));
+        $this->assertNotEquals($first, $second);
+    }
+
+    public function testColumnMetadataIsNotStoredOnTheInstance(): void
+    {
+        $model = new CastingModel(['explicit_int' => 1, 'auto_int' => 2]);
+
+        // only the (initialized) properties, no hidden state
+        $this->assertSame(["\0*\0explicitInt", "\0*\0autoInt"], array_keys((array) $model));
+    }
+
+    public function testSubclassesHydrateTheirOwnAndInheritedColumns(): void
+    {
+        $modelClass = new class extends CastingModel {
+            /**
+             * @column(name="extra")
+             */
+            protected string $extra;
+        };
+
+        $this->assertSame(
+            ['extra' => 'x', 'explicit_int' => 5],
+            (new $modelClass(['explicit_int' => '5', 'extra' => 'x', 'ignored' => 1]))->jsonSerialize()
+        );
+        $this->assertSame(['explicit_int' => 5], (new CastingModel(['explicit_int' => '5', 'extra' => 'x']))->jsonSerialize());
+    }
 }
